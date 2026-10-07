@@ -277,7 +277,7 @@ int vp::TraceEngine::event_subscribe(std::string pattern, gv::Vcd::MatchKind kin
         }
     };
 
-    // Fast path: an exact path is resolved with a single hash lookup instead
+    // Fast path: an exact path is resolved with a single lookup instead
     // of scanning every declared event. This is by far the dominant case (one
     // subscribe per timeline signal), turning a timeline open from
     // O(signals x events) into O(signals).
@@ -286,6 +286,24 @@ int vp::TraceEngine::event_subscribe(std::string pattern, gv::Vcd::MatchKind kin
         int count = 0;
         auto it = this->events_by_path.find(pattern);
         if (it != this->events_by_path.end())
+        {
+            for (int i : it->second)
+            {
+                subscribe_index(i);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // A prefix only walks the paths under it, the timeline subscribing one
+    // per signal group (e.g. every regmap of a big chip)
+    if (kind == gv::Vcd::MatchKind::Prefix)
+    {
+        int count = 0;
+        for (auto it = this->events_by_path.lower_bound(pattern);
+            it != this->events_by_path.end() &&
+            it->first.compare(0, pattern.size(), pattern) == 0; ++it)
         {
             for (int i : it->second)
             {
@@ -364,12 +382,28 @@ int vp::TraceEngine::event_unsubscribe(std::string pattern, gv::Vcd::MatchKind k
         return false;
     };
 
-    // Fast path: exact path resolved by hash lookup (see event_subscribe).
+    // Fast paths: exact path and prefix resolved by the path index (see
+    // event_subscribe).
     if (kind == gv::Vcd::MatchKind::Exact)
     {
         int count = 0;
         auto it = this->events_by_path.find(pattern);
         if (it != this->events_by_path.end())
+        {
+            for (int i : it->second)
+            {
+                if (unsubscribe_index(i)) count++;
+            }
+        }
+        return count;
+    }
+
+    if (kind == gv::Vcd::MatchKind::Prefix)
+    {
+        int count = 0;
+        for (auto it = this->events_by_path.lower_bound(pattern);
+            it != this->events_by_path.end() &&
+            it->first.compare(0, pattern.size(), pattern) == 0; ++it)
         {
             for (int i : it->second)
             {

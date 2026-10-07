@@ -30,6 +30,7 @@
 #include <regex.h>
 #include <queue>
 #include <unordered_map>
+#include <map>
 #include <set>
 
 namespace vp {
@@ -237,12 +238,13 @@ namespace vp {
         std::vector<Trace *> events_array;
         // Path -> indices into events_array, populated at registration time.
         // Lets event_subscribe()/event_unsubscribe() resolve an exact-match
-        // pattern with a single hash lookup instead of scanning every declared
-        // event. A vector is kept (not a single index) so the rare case of a
+        // pattern with a single lookup instead of scanning every declared
+        // event, and a prefix pattern by walking only the paths under it
+        // (ordered map). A vector is kept (not a single index) so the rare case of a
         // path shared by several event entries still subscribes them all,
         // matching the linear-scan semantics. events_array is append-only, so
         // these indices stay valid for the engine's lifetime.
-        std::unordered_map<std::string, std::vector<int>> events_by_path;
+        std::map<std::string, std::vector<int>> events_by_path;
         std::vector<bool> is_event;
         std::vector<bool> active_warnings;
         int trace_format;
