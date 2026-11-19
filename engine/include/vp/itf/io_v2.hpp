@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstring>
 #include <map>
 #include <memory>
 #include <new>
@@ -190,6 +191,43 @@
 //     their own request objects there and may repoint their data (e.g. at a
 //     response beat's payload).
 //
+// User bits (AXI user sideband):
+//
+//   req->user optionally points to the request's user bytes, the AXI
+//   AWUSER / ARUSER equivalent, interpreted by the interconnect (e.g. the
+//   FlooNoC collective mask and opcode). Only the burst-level value is
+//   modelled: user is defined on the is_first write beat and on the read
+//   burst request; on any other beat its content is don't-care. Per-beat
+//   WUSER, RUSER and BUSER are not modelled: the user bytes of responses and
+//   write acks are don't-care (pooled ones have none).
+//
+//   - user == NULL means every user bit is 0. Masters which do not drive
+//     user bits do nothing; consumers decode "req->user ? decode : default".
+//   - User bytes are allocated only when needed: a master driving them draws
+//     the request from a user pool, IoReqAllocator::get(data_size,
+//     user_size), which co-allocates user_size bytes after the payload. For
+//     such pools req->user is set once at block creation and must never be
+//     repointed; the pool never reinitializes the bytes, the allocating
+//     component writes them on EVERY allocation. Plain pools (user_size 0,
+//     the default) always hand out requests with user == NULL. Non-pooled
+//     requests may point user at a buffer of their owner, or leave it NULL.
+//   - The user width is a property of the link, like the data width: both
+//     ends are configured with the same width. A pooled request's width is
+//     req->allocator->get_user_size().
+//   - Pure forwarders pass user through untouched. A component that builds a
+//     new is_first beat (or read request) from an incoming one copies the
+//     user bytes when the incoming one has them, drawing the new request from
+//     the user pool of the same width (io_v2_alloc_with_user()), and uses
+//     its plain pool otherwise. A non-pooled downstream request may instead
+//     point at the incoming request's bytes while that one is alive.
+//   - Auto-inserted adapters learn the width from the master's signature
+//     (user_width of IoV2Beat / IoV2SingleReq / IoV2BigPacket). Adapters
+//     from a beat master to a non-beat slave split bursts into independent
+//     transactions and do not propagate user bits: the binding is rejected
+//     when the slave declares a user width.
+//   - The component which terminates the user bits (e.g. the NoC NI decoding
+//     them) does not need to clear them: targets never read user.
+//
 // Beat-fidelity components (cycle-accurate routers, cycle-accurate iDMAs) can
 // route their outgoing IoMaster through a BeatResponseAdapter (see
 // gvsoc/core/models/utils/io_v2_beat_adapter.hpp) which normalises whatever
@@ -323,6 +361,12 @@ class IoReq : public vp::QueueElem {
     uint8_t *get_strb() { return this->strb; }
     void set_strb(uint8_t *strb) { this->strb = strb; }
 
+    // Optional user bytes (AXI AWUSER / ARUSER), NULL meaning all user bits
+    // are 0. See "User bits" in the protocol notes above. set_user() is only
+    // for non-pooled requests: a pooled request's user pointer is fixed.
+    uint8_t *get_user() { return this->user; }
+    void set_user(uint8_t *user) { this->user = user; }
+
     // Memcheck shadow transport, only active in debug builds (VP_MEMCHECK_ACTIVE)
     // with memory checking enabled. memcheck_data points to a per-byte validity
     // shadow of `data` (0xFF = initialized); NULL means the initiator carries no
@@ -404,6 +448,8 @@ class IoReq : public vp::QueueElem {
     uint8_t *second_data;
     // Optional per-byte write strobe, see the accessors above.
     uint8_t *strb = NULL;
+    // Optional user bytes, see the accessors above.
+    uint8_t *user = NULL;
     // Memcheck shadow transport, see the accessors above. Kept unconditionally in
     // the struct so the request layout does not depend on VP_MEMCHECK_ACTIVE.
     uint8_t *memcheck_data = NULL;
@@ -434,7 +480,7 @@ class IoReq : public vp::QueueElem {
 };
 
 // Pooled allocator for beat-protocol requests. One shared allocator per
-// payload size (see get()). For payload pools (size > 0) the payload is
+// payload size and user size (see get()). For payload pools (size > 0) the payload is
 // co-allocated with the request in a single block and req->data is set once
 // to it and must never be repointed. For the size-0 pool req->data is
 // caller-managed: set it on every allocation — NULL for data-less requests
@@ -443,14 +489,21 @@ class IoReq : public vp::QueueElem {
 // home pool with req->free(), regardless of who allocated it — the request
 // carries a back-pointer to its allocator. Single-threaded by design, like
 // the rest of the engine core.
+//
+// A pool with a non-zero user size also co-allocates that many user bytes
+// after the payload: req->user is set once at block creation, never
+// repointed, and never reinitialized (see "User bits" above). Plain pools
+// (user size 0) hand out requests with user == NULL.
 class IoReqAllocator
 {
 public:
     // Return the shared allocator serving the given payload size, creating it
     // on first use. Components fetch their allocator(s) once at construction —
     // their beat width is static. Size 0 serves data-less requests (e.g. read
-    // burst requests, which carry no data).
-    static inline IoReqAllocator *get(uint64_t data_size);
+    // burst requests, which carry no data). user_size is the number of user
+    // bytes co-allocated with each request, 0 (the default) for requests
+    // without user bits.
+    static inline IoReqAllocator *get(uint64_t data_size, uint64_t user_size = 0);
 
     // Pop a recycled request or lazily create one. No field is reinitialized
     // on recycle: callers set addr/size/opcode/is_first/is_last/burst_id
@@ -463,25 +516,33 @@ public:
     // Releases the recycled blocks at process teardown (through the registry).
     inline ~IoReqAllocator();
 
+    // Sizes of the payload and of the user bytes co-allocated with every
+    // request of this pool.
+    uint64_t get_data_size() const { return this->data_size; }
+    uint64_t get_user_size() const { return this->user_size; }
+
 private:
-    IoReqAllocator(uint64_t data_size) : data_size(data_size) {}
+    IoReqAllocator(uint64_t data_size, uint64_t user_size)
+        : data_size(data_size), user_size(user_size) {}
 
     // Payload size co-allocated with every request of this pool
     uint64_t data_size;
+    // User bytes co-allocated with every request of this pool, after the payload
+    uint64_t user_size;
     // Intrusive freelist threaded through IoReq::next
     IoReq *first_free = nullptr;
 };
 
-inline IoReqAllocator *IoReqAllocator::get(uint64_t data_size)
+inline IoReqAllocator *IoReqAllocator::get(uint64_t data_size, uint64_t user_size)
 {
     // Function-local static so the registry is unique across all translation
     // units and torn down at process exit (the unique_ptrs free the pools so
     // recycled blocks don't show up as leaks).
-    static std::map<uint64_t, std::unique_ptr<IoReqAllocator>> allocators;
-    std::unique_ptr<IoReqAllocator> &allocator = allocators[data_size];
+    static std::map<std::pair<uint64_t, uint64_t>, std::unique_ptr<IoReqAllocator>> allocators;
+    std::unique_ptr<IoReqAllocator> &allocator = allocators[{data_size, user_size}];
     if (allocator == nullptr)
     {
-        allocator.reset(new IoReqAllocator(data_size));
+        allocator.reset(new IoReqAllocator(data_size, user_size));
     }
     return allocator.get();
 }
@@ -495,12 +556,14 @@ inline IoReq *IoReqAllocator::alloc()
         return req;
     }
 
-    // Grow path: a single block holding the request and its payload, so a
-    // request costs one allocation and request + payload share cache lines.
+    // Grow path: a single block holding the request, its payload and its user
+    // bytes, so a request costs one allocation and they share cache lines.
     size_t data_offset = (sizeof(IoReq) + 7) & ~(size_t)7;
-    uint8_t *block = new uint8_t[data_offset + this->data_size];
+    size_t user_offset = data_offset + this->data_size;
+    uint8_t *block = new uint8_t[user_offset + this->user_size];
     req = new (block) IoReq();
     req->data = this->data_size != 0 ? block + data_offset : NULL;
+    req->user = this->user_size != 0 ? block + user_offset : NULL;
     req->allocator = this;
     return req;
 }
@@ -530,6 +593,26 @@ inline void IoReq::free()
     vp_assert(this->allocator != nullptr, (vp::Trace *)nullptr,
         "IoReq::free() on a request without an allocator back-pointer\n");
     this->allocator->free(this);
+}
+
+/*
+ * Allocate a request which is going to carry src's user bytes downstream: from
+ * user_pool with a copy of the bytes when src has some, from plain otherwise
+ * (user == NULL). user_pool is the pool of the same payload size whose user
+ * size is the link's user width, or NULL when the link has no user bits, in
+ * which case src's bytes are not propagated. Like any alloc(), no other field
+ * is reinitialized.
+ */
+inline IoReq *io_v2_alloc_with_user(IoReqAllocator *plain, IoReqAllocator *user_pool,
+    IoReq *src)
+{
+    if (src->user == nullptr || user_pool == nullptr)
+    {
+        return plain->alloc();
+    }
+    IoReq *req = user_pool->alloc();
+    memcpy(req->user, src->user, user_pool->get_user_size());
+    return req;
 }
 
 /*

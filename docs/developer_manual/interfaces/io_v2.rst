@@ -129,6 +129,10 @@ the bus. Fields a master or slave usually touches:
      - ``uint8_t *``
      - Second operand pointer for atomics (e.g. ``SC`` /
        ``SWAP``). Not used for plain reads / writes.
+   * - ``user``
+     - ``uint8_t *``
+     - Optional user bytes (AXI ``AWUSER`` / ``ARUSER``), ``NULL``
+       meaning all user bits are 0. See `User bits`_.
    * - ``initiator``
      - ``void *``
      - Free-form handle the master can stash on the request. The
@@ -163,6 +167,56 @@ distinct pooled beats plus a per-burst ack) is plane-specific — see
 A master reusing a request between sends should call
 ``req->prepare()`` to reset per-send fields (currently
 ``latency = 0``, ``duration = 0`` and ``status = IO_RESP_OK``).
+
+User bits
+~~~~~~~~~
+
+``req->user`` optionally points to the request's user bytes, the AXI
+``AWUSER`` / ``ARUSER`` equivalent. The protocol never reads them; they
+are interpreted by the interconnect (e.g. the FlooNoC collective mask
+and opcode). Only the burst-level value is modelled: ``user`` is defined
+on the ``is_first`` write beat and on the read burst request, and is
+don't-care on any other beat. Per-beat ``WUSER`` / ``RUSER`` and ``BUSER``
+are not modelled: the user bytes of responses and write acks are
+don't-care (pooled ones have none).
+
+- ``user == NULL`` means **every user bit is 0**. Masters which do not
+  drive user bits do nothing; consumers decode
+  ``req->user ? decode(req->user) : default``.
+- User bytes are **allocated only when needed**. A master driving them
+  draws the request from a user pool,
+  ``IoReqAllocator::get(data_size, user_size)``, which co-allocates
+  ``user_size`` bytes after the payload. ``req->user`` is set once at
+  block creation and must never be repointed; the pool never
+  reinitializes the bytes, so the allocating component **writes them on
+  every allocation**. Plain pools (``user_size`` 0, the default) always
+  hand out requests with ``user == NULL``, so masters ignoring user bits
+  pay nothing. Non-pooled requests may point ``user`` at a buffer of
+  their owner (``set_user()``), or leave it ``NULL``.
+- The **user width is a property of the link**, like the data width:
+  both ends are configured with the same width. A pooled request's width
+  is ``req->allocator->get_user_size()``.
+- **Pure forwarders** pass ``user`` through untouched. A component that
+  builds a new ``is_first`` beat (or read request) from an incoming one
+  copies the user bytes when the incoming one has them, drawing the new
+  request from the user pool of the same width
+  (``vp::io_v2_alloc_with_user()``), and uses its plain pool otherwise. A
+  non-pooled downstream request may instead point at the incoming request's
+  bytes while that one is alive.
+- **Signatures** declare the width: ``IoV2Beat(width, user_width=N)``,
+  ``IoV2SingleReq(user_width=N)``, ``IoV2BigPacket(user_width=N)``
+  (default 0). A width of 0 on either end of a binding is always accepted
+  (no user bits sent, or none read); two non-zero widths must be equal. The
+  auto-inserted adapter gets the master's ``user_width``: the beat width
+  adapter, the collapse adapter and the single-req to beat adapter copy the
+  user bytes onto the downstream requests they build, the single-req width
+  adapter points its sub-accesses at them. The adapters from a beat master
+  to a non-beat slave (beat, beat-to-sync, beat-to-single-req) split bursts
+  into independent transactions and do **not** propagate user bits: such a
+  binding is rejected when the slave declares a user width.
+- The component which terminates the user bits (e.g. the NoC network
+  interface decoding them) does not need to clear them: targets never
+  read ``user``.
 
 Ports
 -----
@@ -1056,6 +1110,9 @@ beat-heavy paths. ``vp::IoReqAllocator`` (``io_v2.hpp``) replaces it:
 
 - **One shared allocator per payload size.** ``IoReqAllocator::get(size)``
   returns the process-wide pool for that size, creating it on first use.
+  ``IoReqAllocator::get(size, user_size)`` returns a separate pool whose
+  requests also carry ``user_size`` co-allocated user bytes (see
+  `User bits`_).
   A component fetches its allocator(s) once at construction — its beat
   width is static. Payload size is always a **beat width** (a beat carries
   at most one beat of data, never a whole burst); size ``0`` serves

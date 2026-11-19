@@ -86,6 +86,47 @@ def assert_io_v2_strict(master_sig, slave_sig, binding_desc):
                 f"IoV2BigPacket(allow=True).")
 
 
+def user_width_of(sig) -> int:
+    """User width in bytes declared by an io_v2 signature, 0 for none.
+
+    The user width is the number of AXI user bytes (``AWUSER`` / ``ARUSER``)
+    the link carries in ``req->user`` (see "User bits" in io_v2.hpp). Legacy
+    string signatures and signatures without the notion declare none.
+    """
+    return getattr(sig, 'user_width', 0) if isinstance(sig, Signature) else 0
+
+
+def check_user_width(master_sig, slave_sig, propagates=True):
+    """Raise if the user bits of a binding cannot reach the slave correctly.
+
+    A width of 0 on either side is always fine: a master with no user bits
+    sends ``user == NULL`` (all bits 0), and a slave with no user bits never
+    reads them. Two non-zero widths must be equal, since nothing resizes user
+    bits. ``propagates`` is False when the adapter inserted for the binding
+    does not carry user bits (a beat master to a non-beat slave), in which
+    case a slave expecting them is an error too.
+    """
+    master_width = user_width_of(master_sig)
+    slave_width = user_width_of(slave_sig)
+    if master_width == 0 or slave_width == 0:
+        return
+    if not propagates:
+        raise RuntimeError(
+            f"User bits (master user_width={master_width}) cannot cross from "
+            f"{master_sig.label()} to {slave_sig.label()}: the adapter splits "
+            f"bursts into independent transactions and does not propagate "
+            f"them. Use a beat path to the component reading the user bits.")
+    if master_width != slave_width:
+        raise RuntimeError(
+            f"User width mismatch: master {master_sig.label()} has "
+            f"user_width={master_width}, slave {slave_sig.label()} has "
+            f"user_width={slave_width}.")
+
+
+def _user_label(sig):
+    return f', user_width={sig.user_width}' if sig.user_width else ''
+
+
 class Signature:
     """Base class for class-based port signatures.
 
@@ -164,11 +205,12 @@ class IoV2BigPacket(Signature):
 
     tag = 'io_v2'
 
-    def __init__(self, allow: bool = False):
+    def __init__(self, allow: bool = False, user_width: int = 0):
         self.allow = allow
+        self.user_width = user_width
 
     def label(self):
-        return 'io_v2 (big-packet)'
+        return f'io_v2 (big-packet{_user_label(self)})'
 
     def is_concrete_protocol(self):
         # Forbidden by the strict-protocol policy unless this instance was
@@ -190,9 +232,11 @@ class IoV2BigPacket(Signature):
         # access as beats and collapses the N-beat response into one big-packet
         # reply. Everything else (big-packet / sync / single-req / legacy
         # 'io_v2' string / unsignatured slaves) is directly compatible.
+        check_user_width(self, other)
         if isinstance(other, IoV2Beat):
             from utils.io_v2_beat_collapse_adapter import IoV2BeatCollapseAdapter
-            return IoV2BeatCollapseAdapter(parent, name, beat_width=other.beat_width)
+            return IoV2BeatCollapseAdapter(parent, name, beat_width=other.beat_width,
+                                           user_width=self.user_width)
         return None
 
 
@@ -238,16 +282,17 @@ class IoV2SingleReq(Signature):
 
     tag = 'io_v2'
 
-    def __init__(self, width: int = 0):
+    def __init__(self, width: int = 0, user_width: int = 0):
         if width < 0 or (width & (width - 1)) != 0:
             raise RuntimeError(
                 f'IoV2SingleReq width must be 0 or a power of two (got {width})')
         self.width = width
+        self.user_width = user_width
 
     def label(self):
         if self.width:
-            return f'io_v2 (single-req, width={self.width})'
-        return 'io_v2 (single-req)'
+            return f'io_v2 (single-req, width={self.width}{_user_label(self)})'
+        return f'io_v2 (single-req{_user_label(self)})'
 
     def is_compatible(self, other):
         if isinstance(other, str):
@@ -273,17 +318,20 @@ class IoV2SingleReq(Signature):
         # because a single-req master carries its own per-request state, it
         # supports any number of outstanding accesses — unlike the
         # single-outstanding collapse adapter a big-packet master gets.
+        check_user_width(self, other)
         if isinstance(other, IoV2Beat):
             from utils.io_v2_single_req_to_beat_adapter import IoV2SingleReqToBeatAdapter
             return IoV2SingleReqToBeatAdapter(parent, name,
-                                              beat_width=other.beat_width)
+                                              beat_width=other.beat_width,
+                                              user_width=self.user_width)
         # Single-req slave with a tighter width granule than this master
         # guarantees (see the class docstring): insert the width adapter,
         # which splits each too-wide or granule-straddling access into
         # granule-aligned sub-accesses while preserving the identity contract.
         if isinstance(other, IoV2SingleReq) and not self.is_compatible(other):
             from utils.io_v2_single_req_width_adapter import IoV2SingleReqWidthAdapter
-            return IoV2SingleReqWidthAdapter(parent, name, width=other.width)
+            return IoV2SingleReqWidthAdapter(parent, name, width=other.width,
+                                             user_width=self.user_width)
         return None
 
 
@@ -369,16 +417,21 @@ class IoV2Beat(Signature):
 
     tag = 'io_v2'
 
-    def __init__(self, beat_width):
+    def __init__(self, beat_width, user_width: int = 0):
         self.beat_width = beat_width
+        self.user_width = user_width
 
     def label(self):
-        return f'io_v2 (beat, width={self.beat_width})'
+        return f'io_v2 (beat, width={self.beat_width}{_user_label(self)})'
 
     def is_compatible(self, other):
         return isinstance(other, IoV2Beat) and other.beat_width == self.beat_width
 
     def bridge_to(self, other, parent, name):
+        # User bits: only a beat slave receives them (directly or through the
+        # width adapter); the adapters to the other planes split bursts into
+        # independent transactions and do not propagate them.
+        check_user_width(self, other, propagates=isinstance(other, IoV2Beat))
         # Same-mode peer (IoV2Beat <-> IoV2Beat, same beat_width): no adapter.
         if self.is_compatible(other):
             return None
@@ -417,7 +470,8 @@ class IoV2Beat(Signature):
         if isinstance(other, IoV2Beat):
             from utils.io_v2_beat_width_adapter import IoV2BeatWidthAdapter
             return IoV2BeatWidthAdapter(parent, name,
-                input_width=self.beat_width, output_width=other.beat_width)
+                input_width=self.beat_width, output_width=other.beat_width,
+                user_width=self.user_width)
         return super().bridge_to(other, parent, name)
 
 
