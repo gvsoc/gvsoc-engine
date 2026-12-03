@@ -70,6 +70,12 @@ function(import_kconfig prefix kconfig_fragment list_name)
 
             set(${list_name} "${${list_name}}" PARENT_SCOPE)
         endforeach()
+    elseif("${CONF_VARIABLE_NAME}" STREQUAL "CONFIG_PREBUILT_COMPONENTS")
+        # Gathered over the targets, as the components to compile
+        string(REPLACE " "  ";" COMPONENT_LIST "${CONF_VARIABLE_VALUE}")
+        list(APPEND PREBUILT_COMPONENTS ${COMPONENT_LIST})
+        list(REMOVE_DUPLICATES PREBUILT_COMPONENTS)
+        set(PREBUILT_COMPONENTS "${PREBUILT_COMPONENTS}" PARENT_SCOPE)
     else()
         set("${CONF_VARIABLE_NAME}" "${CONF_VARIABLE_VALUE}" PARENT_SCOPE)
     endif()
@@ -108,10 +114,59 @@ foreach(subdir ${GVSOC_TARGETS_DIRS})
     list(APPEND GVSOC_TARGETS_DIRS_REAL "${subdir_real}")
 endforeach()
 
+# Precompiled packages: directories with the models (models/, with the layout of
+# install/models) and the generators (generators/) of some components. A generated
+# component whose sources are not all there is installed from the package having
+# it (gvrun components). The generators come after the modules, and only those the
+# modules do not have are installed, so that the sources, when there, are used.
+set(GVRUN_PREBUILT_OPT)
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} -C ${CMAKE_CURRENT_SOURCE_DIR} rev-parse HEAD
+        OUTPUT_VARIABLE GVSOC_ENGINE_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE ret ERROR_QUIET)
+    if(NOT ret EQUAL 0)
+        set(GVSOC_ENGINE_COMMIT)
+    endif()
+endif()
+foreach(package ${GVSOC_PREBUILT})
+    if(NOT IS_DIRECTORY "${package}/models")
+        message(FATAL_ERROR "Precompiled package ${package}: no models directory")
+    endif()
+    # Its models are linked with the engine libraries of the engine it was built with
+    if(EXISTS "${package}/ENGINE" AND GVSOC_ENGINE_COMMIT)
+        file(STRINGS "${package}/ENGINE" package_engine LIMIT_COUNT 1)
+        if(NOT "${package_engine}" STREQUAL "${GVSOC_ENGINE_COMMIT}")
+            message(WARNING "Precompiled package ${package} built with the engine "
+                "${package_engine}, not with this one (${GVSOC_ENGINE_COMMIT}): its models may not work")
+        endif()
+    endif()
+    set(GVRUN_PREBUILT_OPT ${GVRUN_PREBUILT_OPT} --prebuilt-models=${package}/models)
+    if(IS_DIRECTORY "${package}/generators")
+        set(GVRUN_TARGETS_DIR_OPT ${GVRUN_TARGETS_DIR_OPT} --target-dir=${package}/generators)
+        file(GLOB_RECURSE package_files RELATIVE ${package}/generators ${package}/generators/*)
+        list(FILTER package_files EXCLUDE REGEX "__pycache__")
+        foreach(file ${package_files})
+            set(in_modules FALSE)
+            foreach(subdir ${GVSOC_MODULES})
+                if(EXISTS "${subdir}/${file}")
+                    set(in_modules TRUE)
+                    break()
+                endif()
+            endforeach()
+            if(NOT in_modules)
+                get_filename_component(file_dir "${file}" DIRECTORY)
+                install(FILES ${package}/generators/${file} DESTINATION generators/${file_dir})
+            endif()
+        endforeach()
+    endif()
+endforeach()
+
 set(TARGET_CONFIG_DIR ${CMAKE_BINARY_DIR}/gvsoc/configs)
 file(MAKE_DIRECTORY ${TARGET_CONFIG_DIR})
 
 set(COMPONENTS)
+set(PREBUILT_COMPONENTS)
 set(TREE_SOURCES)
 
 # Lists the components of a target on a platform and generates its compiled tree
@@ -136,6 +191,7 @@ macro(gvsoc_target_components target platform suffix)
         --builddir=${CMAKE_CURRENT_BINARY_DIR}
         --installdir=${CMAKE_INSTALL_PREFIX}/models
         --component-file=${TARGET_CONFIG} components
+        ${GVRUN_PREBUILT_OPT}
         --py-stack
     )
 
@@ -331,6 +387,19 @@ foreach(component ${COMPONENTS})
             endif()
         endforeach()
     endif()
+endforeach()
+
+# The precompiled components, each flavour the package has
+foreach(component ${PREBUILT_COMPONENTS})
+    set(prebuilt_dir "${CONFIG_PREBUILT_DIR_${component}}")
+    foreach(folder
+            "${GVSOC_MODELS_OPTIM_INSTALL_FOLDER}" "${GVSOC_MODELS_PROFILE_INSTALL_FOLDER}"
+            "${GVSOC_MODELS_DEBUG_INSTALL_FOLDER}" "${GVSOC_MODELS_ASSERT_INSTALL_FOLDER}")
+        if(EXISTS "${prebuilt_dir}/${folder}/${component}.so")
+            install(FILES "${prebuilt_dir}/${folder}/${component}.so"
+                DESTINATION "${GVSOC_MODELS_INSTALL_FOLDER}/${folder}")
+        endif()
+    endforeach()
 endforeach()
 
 # =============================================

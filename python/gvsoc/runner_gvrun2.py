@@ -624,9 +624,38 @@ class Runner():
 
             generated_components = self.target.get_generated_components()
 
+            # The sources of each component, from the target directories, as given for
+            # those generated in the build directory. None for one not found.
+            def find_source(source):
+                for dirpath in args.target_dirs:
+                    path = os.path.join(dirpath, source)
+                    if os.path.exists(path):
+                        return path
+                if os.path.exists(os.path.join(args.builddir, source)):
+                    return source
+                return None
+
+            comp_sources = {comp.name: [find_source(source) for source in comp.sources]
+                for comp in generated_components.values()}
+
+            # A component is compiled from its sources when they are all there, else
+            # installed from the precompiled package having it, if any
             gen_comp_list = []
+            prebuilt = {}
             for comp in generated_components.values():
-                gen_comp_list.append(comp.name)
+                missing = [source for source, path in zip(comp.sources, comp_sources[comp.name])
+                    if path is None]
+                if missing and args.prebuilt_models:
+                    prebuilt_dir = next((path for path in args.prebuilt_models
+                        if os.path.exists(os.path.join(path, f'{comp.name}.so'))), None)
+                    if prebuilt_dir is None:
+                        raise RuntimeError(f'Component {comp.name} ({comp.full_name}): sources '
+                            f'{", ".join(missing)} not found and not in the precompiled packages '
+                            f'({", ".join(args.prebuilt_models)}): update the package or get '
+                            'the sources')
+                    prebuilt[comp.name] = os.path.abspath(prebuilt_dir)
+                else:
+                    gen_comp_list.append(comp.name)
 
             component_list = []
 
@@ -644,25 +673,22 @@ class Runner():
 
             with open(args.component_file, "w") as file:
                 file.write(f'CONFIG_COMPONENTS={" ".join(gen_comp_list)}\n')
+                if prebuilt:
+                    file.write(f'CONFIG_PREBUILT_COMPONENTS={" ".join(prebuilt.keys())}\n')
+                for comp, path in prebuilt.items():
+                    file.write(f'CONFIG_PREBUILT_DIR_{comp}={path}\n')
                 for comp in component_list:
                     file.write(f'CONFIG_{comp}=1\n')
                 for comp, c_flags_list in c_flags.items():
                     file.write(f'CONFIG_CFLAGS_{comp}={" ".join(c_flags_list)}\n')
 
                 for comp in generated_components.values():
-                    sources = []
-                    for source in comp.sources:
-                        found_source = None
-                        for dirpath in args.target_dirs:
-                            path = os.path.join(dirpath, source)
-                            if os.path.exists(path):
-                                found_source = path
-                                break
-                        if found_source is None:
-                            found_source = source
-
-                        sources.append(found_source)
-
+                    # Without its sources, which are not there
+                    if comp.name in prebuilt:
+                        continue
+                    # As given for those not found, as before
+                    sources = [path if path is not None else source
+                        for source, path in zip(comp.sources, comp_sources[comp.name])]
 
                     file.write(f'CONFIG_{comp.name}=1\n')
                     file.write(f'CONFIG_SRCS_{comp.name}={" ".join(sources)}\n')
@@ -1051,6 +1077,11 @@ class Target(gvrun.target.Target):
 
             parser.add_argument("--component-file-append", dest="component_file_append",
                 action="store_true", help="Component file")
+
+            parser.add_argument("--prebuilt-models", dest="prebuilt_models", default=[],
+                action="append",
+                help="Directory of precompiled models (with the layout of install/models): the "
+                    "generated components whose sources are not there are taken from it")
 
             parser.add_argument("--no-werror", dest="werror",
                 action="store_false", help="Do not consider warnings as errors")

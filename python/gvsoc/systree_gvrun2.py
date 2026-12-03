@@ -1142,7 +1142,10 @@ class Component(gvrun.target.SystemTreeNode):
                 expanded.append(binding)
                 continue
 
-            bridge_name = f'{binding[0].name}_{binding[1]}_bridge'
+            # The name of the master, which the top component of a target does
+            # not have
+            master_name = binding[0].get_name() or 'top'
+            bridge_name = f'{master_name}_{binding[1]}_bridge'
             try:
                 bridge = master_sig.bridge_to(slave_sig, parent=self, name=bridge_name)
             except RuntimeError as e:
@@ -1217,7 +1220,8 @@ class Component(gvrun.target.SystemTreeNode):
                 else:
                     kind, opts = 'sync_only', {}
 
-            bridge_name = f'{binding[0].name}_{binding[1]}_clkbridge'
+            master_name = binding[0].get_name() or 'top'
+            bridge_name = f'{master_name}_{binding[1]}_clkbridge'
             bridge = clock_bridges.make(kind, parent=self, name=bridge_name,
                 signature=master_sig, **opts)
 
