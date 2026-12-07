@@ -26,6 +26,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/resource.h>
 #include <vp/json.hpp>
 #ifdef VP_USE_SYSTEMC
 #include "systemc_driver.hpp"
@@ -35,6 +36,7 @@
 
 int main(int argc, char *argv[])
 {
+    auto main_start = std::chrono::steady_clock::now();
     char *config_path = NULL;
     char *runtime_config_path = NULL;
     bool open_proxy = false;
@@ -87,10 +89,13 @@ int main(int argc, char *argv[])
     gvsoc->start();
 
     // GVSOC_SIMSPEED set: report the host time spent simulating (from run to
-    // the end of the simulation, without the loading of the models) and the
-    // simulated time, for simulation speed measurements.
+    // the end of the simulation, without the loading of the models), the
+    // simulated time, the time it took to get there (the loading of the
+    // models, from the start of the process) and the peak memory of the
+    // process, for simulation speed measurements.
     bool simspeed = getenv("GVSOC_SIMSPEED") != NULL;
     auto run_start = std::chrono::steady_clock::now();
+    double startup_s = std::chrono::duration<double>(run_start - main_start).count();
 
     gvsoc->run();
 
@@ -101,7 +106,13 @@ int main(int argc, char *argv[])
     int64_t sim_ps = gvsoc->stop();
     if (simspeed)
     {
-        fprintf(stderr, "[gvsoc simspeed] sim_time_ps=%lld host_time_s=%.6f\n", (long long)sim_ps, host_s);
+        struct rusage usage;
+        long max_rss_kb = getrusage(RUSAGE_SELF, &usage) == 0 ? usage.ru_maxrss : 0;
+#ifdef __APPLE__
+        max_rss_kb /= 1024;  // (bytes there)
+#endif
+        fprintf(stderr, "[gvsoc simspeed] sim_time_ps=%lld host_time_s=%.6f startup_s=%.6f max_rss_kb=%ld\n",
+            (long long)sim_ps, host_s, startup_s, max_rss_kb);
     }
     gvsoc->close();
 
