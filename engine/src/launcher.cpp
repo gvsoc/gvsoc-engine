@@ -536,8 +536,15 @@ void gv::Controller::sim_stopped()
 int gv::Controller::join(ControllerClient *client)
 {
     // Make the calling client runnable so that it does not prevent simulation from running for
-    // other clients
-    this->client_run(client);
+    // other clients. Not once the simulation is over: its end stopped every client
+    // (sim_finished), and a client made runnable again here would resume the engine past the
+    // end, for as long as the caller takes to stop it. An asynchronous caller gets here after
+    // the end when the engine thread took the lock first and kept it for the whole simulation;
+    // the simulated time it reads then depended on the host.
+    if (!this->is_sim_finished)
+    {
+        this->client_run(client);
+    }
 
     // Wait simulation is over
     while(!this->is_sim_finished)
