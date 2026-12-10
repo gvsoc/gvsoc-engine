@@ -59,7 +59,8 @@ int vp::PowerTrace::init(Block *top, std::string name, vp::PowerTrace *parent)
     this->current_leakage_power = 0;
     this->current_leakage_power_timestamp = 0;
 
-    this->trace_event = this->top->event_new((vp::Block *)this, vp::PowerTrace::trace_handler);
+    this->trace_event = new vp::TimeEvent(this->top, vp::PowerTrace::trace_handler);
+    this->trace_event->get_args()[0] = this;
 
     return 0;
 }
@@ -71,11 +72,11 @@ void vp::BlockPower::dump_traces(FILE *file)
 }
 
 
-void vp::PowerTrace::trace_handler(vp::Block *__this, vp::ClockEvent *event)
+void vp::PowerTrace::trace_handler(vp::Block *__this, vp::TimeEvent *event)
 {
     // This handler is used to resynchronize the VCD trace after a quantum of energy has been accounted,
     // since it has to be somehow removed from vcd trace value in the next cycle
-    vp::PowerTrace *_this = (vp::PowerTrace *)__this;
+    vp::PowerTrace *_this = (vp::PowerTrace *)event->get_args()[0];
     // Just redump the VCD trace, this will recompute teh instant power and the quantum will automatically be removed
     _this->dump_vcd_trace();
 }
@@ -172,9 +173,10 @@ void vp::PowerTrace::dump_vcd_trace()
 
     // If there was a contribution from energy quantum, schedule an event in the next cycle so that we dump again
     // the trace since teh quantum implicitely disappears and overal power is modified
+    // The quantum lasts one cycle of the block, the period it was divided by
     if (!this->trace_event->is_enqueued() && quantum_power > 0)
     {
-        this->top->event_enqueue(this->trace_event, 1);
+        this->trace_event->enqueue(this->top->clock.get_period());
     }
 }
 

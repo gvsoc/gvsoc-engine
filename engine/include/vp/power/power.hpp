@@ -42,6 +42,7 @@ namespace vp
 {
 
     class ClockEvent;
+    class TimeEvent;
     class Block;
 
     class CompPowerReport : public gv::PowerReport
@@ -434,14 +435,16 @@ namespace vp
         // Event handler called after an energy quantum has been accounted
         // in order to dump the new value of the vcd trace since the quantum
         // has to be removed from the vcd value in the next cycle
-        static void trace_handler(vp::Block *__this, vp::ClockEvent *event);
+        static void trace_handler(vp::Block *__this, vp::TimeEvent *event);
 
 
         Block *top;                   // Component containing this power trace
         PowerTrace *parent;              // Parent trace where power consumption should be
                                             // also be accounted to build the hierarchical view.
-        vp::ClockEvent *trace_event;     // Clock event used to adjust VCD trace value after
-                                            // energy quantum has been accounted.
+        vp::TimeEvent *trace_event;      // Time event used to adjust VCD trace value after
+                                            // energy quantum has been accounted. A time event so
+                                            // that blocks without clock, like composites which
+                                            // only sum their children, have no clock event.
         vp::Trace trace;                  // Trace used for reporting power in VCD traces
         vp::Trace dyn_trace;              // Trace used for reporting dynamic power in VCD traces
         vp::Trace static_trace;           // Trace used for reporting static power in VCD traces
