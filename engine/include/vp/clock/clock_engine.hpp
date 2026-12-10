@@ -210,6 +210,9 @@ namespace vp
         static void set_frequency(vp::Block *__this, int64_t frequency);
 
         static void apply_frequency_handler(vp::Block *_this, vp::ClockEvent *event);
+        // Apply the frequency change requested in the previous cycle. Called at the start of the
+        // cycle, before any of its events, so that they all see the period of this cycle.
+        void apply_pending_frequency();
 
         void change_frequency(int64_t frequency);
 
@@ -270,6 +273,8 @@ namespace vp
 
         vp::ClockEvent apply_frequency_event;
         int64_t frequency_to_be_applied;
+        // True when a frequency change must be applied at the start of the next cycle
+        bool frequency_change_pending = false;
 
         // Cycle-based stepping uses one dedicated event per outstanding step (see step_cycles), so
         // there is no shared per-domain state here.

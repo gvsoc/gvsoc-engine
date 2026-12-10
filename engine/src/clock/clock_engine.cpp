@@ -176,33 +176,34 @@ void vp::ClockEngine::reenqueue_to_engine()
     this->time_engine->enqueue(this, this->time.next_event_time);
 }
 
+void vp::ClockEngine::apply_pending_frequency()
+{
+    this->frequency_change_pending = false;
+    this->period = 1e12 / this->frequency_to_be_applied;
+    this->change_frequency(this->frequency_to_be_applied);
+}
+
 void vp::ClockEngine::apply_frequency_handler(vp::Block *__this, vp::ClockEvent *event)
 {
     vp::ClockEngine *_this = (vp::ClockEngine *)__this;
 
-    bool enqueue_to_engine = _this->period == 0;
-
-    _this->period = 1e12 / _this->frequency_to_be_applied;
-    _this->change_frequency(_this->frequency_to_be_applied);
-
-    if (enqueue_to_engine)
+    // The change is applied by exec() at the start of the cycle, before this event runs. The event
+    // is only there to wake the engine up at that cycle. A change still pending here was requested
+    // during this cycle, after the event was enqueued, which ignored the new enqueue: wake up at
+    // the next cycle for it.
+    if (_this->frequency_change_pending)
     {
-        // Case where the clock engine was clock-gated
-        // We need to reenqueue the engine in case it has pending events
-        if (_this->has_events())
-        {
-            // Compute the time of the next event based on the new frequency
-            _this->time.next_event_time = _this->time.get_time() + (_this->get_next_event()->get_cycle() - _this->get_cycles()) * _this->period;
-
-            _this->reenqueue_to_engine();
-        }
+        _this->enqueue(&_this->apply_frequency_event, 1);
     }
 }
 
 void vp::ClockEngine::apply_frequency(int64_t frequency)
 {
-    // Update the number of cycles so that we update the event cycle only on the cycles after the frequency change
-    this->update();
+    // Update the number of cycles so that we update the event cycle only on the cycles after the
+    // frequency change. Through sync(), which leaves the count to exec() while it is running or has
+    // permanent events: update() counts from stop_time, which the permanent loop does not move, and
+    // would count again the cycles it already executed.
+    this->sync();
 
     if (frequency > 0)
     {
@@ -216,15 +217,29 @@ void vp::ClockEngine::apply_frequency(int64_t frequency)
         if (this->period == 0)
         {
             this->update();
-            this->apply_frequency_handler(this, NULL);
+            this->apply_pending_frequency();
+
+            // Case where the clock engine was clock-gated
+            // We need to reenqueue the engine in case it has pending events
+            if (this->has_events())
+            {
+                // Compute the time of the next event based on the new frequency
+                this->time.next_event_time = this->time.get_time() + (this->get_next_event()->get_cycle() - this->get_cycles()) * this->period;
+
+                this->reenqueue_to_engine();
+            }
         }
         else
         {
+            // Apply it at the start of the next cycle, the current one keeps its period. The event
+            // makes sure the engine runs that cycle.
+            this->frequency_change_pending = true;
             this->enqueue(&this->apply_frequency_event, 1);
         }
     }
     else if (frequency == 0)
     {
+        this->frequency_change_pending = false;
         this->dequeue_from_engine();
         this->period = 0;
         this->change_frequency(0);
@@ -448,6 +463,11 @@ int64_t vp::ClockEngine::exec()
         {
             this->cycles++;
 
+            if (unlikely(this->frequency_change_pending))
+            {
+                this->apply_pending_frequency();
+            }
+
             #ifdef CONFIG_GVSOC_EVENT_ACTIVE
             this->dump_traces();
             #endif
@@ -486,6 +506,11 @@ int64_t vp::ClockEngine::exec()
         vp_assert(this->cycles <= delayed_queue->cycle, NULL, "Executing event in the past\n");
 
         this->cycles = delayed_queue->cycle;
+
+        if (unlikely(this->frequency_change_pending))
+        {
+            this->apply_pending_frequency();
+        }
 
         #ifdef CONFIG_GVSOC_EVENT_ACTIVE
         this->dump_traces();
