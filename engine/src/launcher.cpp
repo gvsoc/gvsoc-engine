@@ -254,7 +254,10 @@ void gv::Controller::open(ControllerClient *client)
         this->client_run(client);
     }
 
-    this->instance->build_all();
+    if (this->instance->build_all())
+    {
+        throw std::invalid_argument("Failed to build the system");
+    }
 }
 
 void gv::Controller::bind(gv::Gvsoc_user *user, ControllerClient *client)
@@ -408,7 +411,10 @@ void gv::Controller::restart(ControllerClient *client)
         this->instance->traces.get_trace_engine()->set_vcd_user(this->vcd_user);
     }
 
-    this->instance->build_all();
+    if (this->instance->build_all())
+    {
+        throw std::invalid_argument("Failed to build the system");
+    }
 
     // This declares and registers trace events again to the VCD user, with the same
     // paths as the previous system

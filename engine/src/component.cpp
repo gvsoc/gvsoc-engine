@@ -82,11 +82,67 @@ void vp::Component::final_bind()
 
 
 
+void vp::Component::get_unclocked_blocks(vp::Block *block, std::vector<vp::Block *> &blocks)
+{
+    if (!block->clock.events.empty() && block->clock.get_engine() == NULL)
+    {
+        blocks.push_back(block);
+    }
+
+    for (vp::Block *child: block->get_childs())
+    {
+        vp::Component::get_unclocked_blocks(child, blocks);
+    }
+}
+
+int vp::Component::check_clocks()
+{
+    // Clock engines are bound to the components in pre_start. A block which has clock events but
+    // no clock engine after that has no clock connected. Its events have no clock to be enqueued
+    // or cancelled into, so report it before any start() can use them.
+    std::vector<vp::Block *> blocks;
+    vp::Component::get_unclocked_blocks(this, blocks);
+
+    for (vp::Block *block: blocks)
+    {
+        vp::Block *comp = block;
+        while (comp->parent && !comp->is_component())
+        {
+            comp = comp->parent;
+        }
+
+        if (comp == block)
+        {
+            fprintf(stderr, "ERROR: component %s has %zu clock event(s) but no clock, its clock port is not connected\n",
+                block->get_path().c_str(), block->clock.events.size());
+        }
+        else
+        {
+            fprintf(stderr, "ERROR: block %s has %zu clock event(s) but no clock, the clock port of its component %s is not connected\n",
+                block->get_path().c_str(), block->clock.events.size(), comp->get_path().c_str());
+        }
+    }
+
+    if (blocks.size() != 0)
+    {
+        fprintf(stderr, "ERROR: connect the clock port of these components to a clock engine in the generator, "
+            "e.g. self.bind(clock, 'out', comp, 'clock')\n");
+        return -1;
+    }
+
+    return 0;
+}
+
 int vp::Component::build_all()
 {
     this->bind_comps();
 
     this->pre_start_all();
+
+    if (this->check_clocks())
+    {
+        return -1;
+    }
 
     this->start_all();
 

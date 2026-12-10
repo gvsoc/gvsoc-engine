@@ -258,8 +258,15 @@ namespace vp
         /*
          * Private members accessed by other classes of the framework
          */
-        // Used by the launcher to build the whole system hierarchy (bind, start, etc)
+        // Used by the launcher to build the whole system hierarchy (bind, start, etc).
+        // Returns -1 if the system is not valid, after reporting why.
         int build_all();
+
+        // Collect the blocks below this one which have clock events but no clock engine
+        static void get_unclocked_blocks(vp::Block *block, std::vector<vp::Block *> &blocks);
+
+        // Report the blocks having clock events but no clock, returns -1 if any
+        int check_clocks();
 
         // Use by the launcher to free all components
         void unbuild_all();

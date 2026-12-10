@@ -19,6 +19,7 @@
  * Authors: Germain Haugou, GreenWaves Technologies (germain.haugou@greenwaves-technologies.com)
  */
 
+#include <exception>
 #include <gv/gvsoc.hpp>
 #include <chrono>
 #include <stdlib.h>
@@ -79,7 +80,15 @@ int main(int argc, char *argv[])
         conf.runtime_config_path = runtime_config_path;
     }
     gv::Gvsoc *gvsoc = gv::gvsoc_new(&conf);
-    gvsoc->open();
+    try
+    {
+        gvsoc->open();
+    }
+    catch (const std::exception &e)
+    {
+        fprintf(stderr, "%s\n", e.what());
+        return -1;
+    }
 
     if (conf.proxy_socket != -1)
     {

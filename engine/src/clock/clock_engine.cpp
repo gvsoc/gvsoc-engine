@@ -604,6 +604,9 @@ vp::ClockEngine::ClockEngine(vp::ComponentConf &config, int64_t frequency, int64
 {
     this->time_engine = config.time_engine;
     this->time_engine->register_clock_engine(this);
+    // Clock ourself from now on, so that our own events have a clock when the clocks are checked,
+    // after pre_start
+    this->clock.set_engine(this);
     delayed_queue = NULL;
     current_cycle = 0;
 
