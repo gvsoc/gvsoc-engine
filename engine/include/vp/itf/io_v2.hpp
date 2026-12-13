@@ -155,6 +155,26 @@
 // chain as a normal resp(), correlated by burst_id/initiator like a read
 // beat.
 //
+// Write address ahead (beat bindings, opt-in):
+//
+//   A master that issues the address of a write burst before its data (an
+//   AXI AW ahead of its W beats) may send it alone, as an address-only write
+//   request: opcode WRITE, is_first = true, is_last = false, data == NULL
+//   (a real non-last write beat always carries data), addr / burst_id /
+//   initiator / user as on the burst's beats, size = the burst's total
+//   bytes (informational). io_v2_is_write_addr() recognises it.
+//
+//   - GRANTED: address accepted. The receiver keeps no pointer to it: the
+//     request stays its master's. No resp() ever comes for it.
+//   - DENIED: back-pressure, re-sent inside retry(IO_RETRY_WRITE / ANY).
+//   - DONE: only with IO_RESP_INVALID, rejecting it.
+//   - The burst's beats are unchanged (the first one still has is_first and
+//     the address); the first data beat is sent only once its address was
+//     accepted, data beats come in the order of the addresses, and a denied
+//     address never stops the data beats of earlier bursts.
+//   - Opt-in: a master sends it only when configured to, towards a receiver
+//     that understands it (router_v2 beat variant).
+//
 // Request allocation (beat protocol): any request that crosses a
 // consumer-frees boundary — a read burst request freed downstream, a read
 // response beat freed by the terminal master, a WRITE BEAT freed by the
@@ -644,6 +664,16 @@ inline IoReq *io_v2_write_ack(IoReq *beat)
     ack->burst_id = burst_id;
     ack->initiator = initiator;
     return ack;
+}
+
+/*
+ * True for an address-only write request (see "Write address ahead" above):
+ * the address of a write burst sent ahead of its data beats.
+ */
+inline bool io_v2_is_write_addr(IoReq *req)
+{
+    return req->get_opcode() == WRITE && req->is_first && !req->is_last &&
+        req->get_data() == NULL;
 }
 
 /*

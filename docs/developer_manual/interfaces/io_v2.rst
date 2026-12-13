@@ -1097,6 +1097,54 @@ ownership travels with the beat — **buffer included**:
   non-READ opcode).
 
 
+.. _Write address ahead:
+
+Write address ahead (beat plane)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A write burst normally shows its address with its first data beat: io_v2
+has no separate address phase. A master that issues the address of a
+write burst before its data (an AXI AW ahead of its W beats, as the PULP
+iDMA does) may send it on its own, as an **address-only write
+request**. It is encoded with the existing fields, recognised by
+``vp::io_v2_is_write_addr()``:
+
+- ``opcode == vp::WRITE``, ``is_first == true``, ``is_last == false``,
+  ``data == NULL``. A real non-last write beat always carries data, so
+  this cannot be a data beat.
+- ``addr``, ``burst_id``, ``initiator`` and ``user`` as on the burst's
+  beats; ``size`` is the burst's total bytes, informational only.
+
+Answers:
+
+- ``GRANTED``: the address is accepted (the AW handshake). The receiver
+  copies what it needs and keeps no pointer: the request stays its
+  master's, which may reuse it at once. No ``resp()`` ever comes for it.
+- ``DENIED``: address back-pressure; the master holds it and re-sends it
+  inside ``retry(IO_RETRY_WRITE)`` (or ``IO_RETRY_ANY``), like a beat.
+- ``DONE`` is only legal with ``IO_RESP_INVALID``, rejecting it.
+
+Rules for the master:
+
+- The burst's beats are unchanged: the first one still has
+  ``is_first == true`` and the address.
+- The first data beat of a burst is sent only once its address was
+  accepted, and data beats come in the order of the addresses.
+- A denied address never stops the data beats of earlier bursts, which
+  keep flowing while it waits (a receiver serialising bursts, such as a
+  single-ID AXI remapper, would deadlock otherwise).
+- How many addresses go ahead of their data is the master's choice.
+
+The request is **opt-in**: only a receiver which understands it may get
+one (any other would take it for a data beat without data), so a master
+sends it only when configured to, by the platform generator which knows
+what it is bound to. ``router_v2`` (beat variant) understands it on all
+its inputs: it elects the address on its output's address channel, one
+per cycle and output, and consumes it (it is not forwarded). An accepted
+address counts as an outstanding write burst of its input
+(``max_pending_bursts_per_input``): over that budget it is denied.
+
+
 Pooled request allocation (IoReqAllocator)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
