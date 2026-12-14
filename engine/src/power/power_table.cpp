@@ -42,7 +42,7 @@ vp::PowerLinearTable::PowerLinearTable(js::Config *config)
     }
 
     std::sort(this->temp_tables.begin(), this->temp_tables.end(),
-    [](vp::PowerLinearTempTable *a, vp::PowerLinearTempTable *b){ return a->get_temp() <= b->get_temp(); });
+    [](vp::PowerLinearTempTable *a, vp::PowerLinearTempTable *b){ return a->get_temp() < b->get_temp(); });
 }
 
 
@@ -79,7 +79,7 @@ vp::PowerLinearTable::PowerLinearTable(const PowerTableEntry *entries, size_t co
     }
 
     std::sort(this->temp_tables.begin(), this->temp_tables.end(),
-    [](vp::PowerLinearTempTable *a, vp::PowerLinearTempTable *b){ return a->get_temp() <= b->get_temp(); });
+    [](vp::PowerLinearTempTable *a, vp::PowerLinearTempTable *b){ return a->get_temp() < b->get_temp(); });
 }
 
 
@@ -156,7 +156,7 @@ vp::PowerLinearTempTable::PowerLinearTempTable(double temp, js::Config *config)
     }
 
     std::sort(this->volt_tables.begin(), this->volt_tables.end(),
-    [](vp::PowerLinearVoltTable *a, vp::PowerLinearVoltTable *b){ return a->get_volt() <= b->get_volt(); });
+    [](vp::PowerLinearVoltTable *a, vp::PowerLinearVoltTable *b){ return a->get_volt() < b->get_volt(); });
 }
 
 
@@ -194,7 +194,7 @@ vp::PowerLinearTempTable::PowerLinearTempTable(double temp, const PowerTableEntr
     }
 
     std::sort(this->volt_tables.begin(), this->volt_tables.end(),
-    [](vp::PowerLinearVoltTable *a, vp::PowerLinearVoltTable *b){ return a->get_volt() <= b->get_volt(); });
+    [](vp::PowerLinearVoltTable *a, vp::PowerLinearVoltTable *b){ return a->get_volt() < b->get_volt(); });
 }
 
 
@@ -278,7 +278,7 @@ vp::PowerLinearVoltTable::PowerLinearVoltTable(double volt, js::Config *config)
     }
 
     std::sort(this->freq_tables.begin(), this->freq_tables.end(),
-        [](vp::PowerLinearFreqTable *a, vp::PowerLinearFreqTable *b){ return a->get_freq() <= b->get_freq(); });
+        [](vp::PowerLinearFreqTable *a, vp::PowerLinearFreqTable *b){ return a->get_freq() < b->get_freq(); });
 }
 
 
@@ -301,7 +301,7 @@ vp::PowerLinearVoltTable::PowerLinearVoltTable(double volt, const PowerTableEntr
     }
 
     std::sort(this->freq_tables.begin(), this->freq_tables.end(),
-        [](vp::PowerLinearFreqTable *a, vp::PowerLinearFreqTable *b){ return a->get_freq() <= b->get_freq(); });
+        [](vp::PowerLinearFreqTable *a, vp::PowerLinearFreqTable *b){ return a->get_freq() < b->get_freq(); });
 }
 
 
