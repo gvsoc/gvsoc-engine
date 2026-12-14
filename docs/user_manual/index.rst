@@ -19,6 +19,7 @@ For guidance on model development, please refer to the developer documentation.
    gdb_server
    memcheck
    profiling
+   thermal
    target_control
    system_traces
    devices/index.rst
