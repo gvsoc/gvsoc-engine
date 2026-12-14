@@ -116,7 +116,7 @@ namespace vp
          * and voltage.
          * This will just add the quantum of energy to the current consumed energy.
          */
-        inline void account_energy_quantum();
+        inline void account_energy_quantum(double count = 1.0);
 
         /**
          * @brief Start accounting background power
@@ -215,6 +215,7 @@ namespace vp
 
     private:
         void check();
+        void update(double temp, double volt, double freq);
 
         PowerLinearTable *dyn_table = NULL;  // Table of power values for all supported temperatures and voltages
                                     // imported from the json configuration given when trace was initialized.

@@ -32,46 +32,37 @@ static char vp_error[VP_ERROR_SIZE];
 
 void vp::PowerSource::set_frequency(double freq)
 {
-    bool is_on = this->is_on;
-    if (is_on)
-    {
-        this->turn_off();
-    }
-    this->setup(this->current_temp, this->current_volt, freq);
-    if (is_on)
-    {
-        this->turn_on();
-    }
+    this->update(this->current_temp, this->current_volt, freq);
 }
 
 void vp::PowerSource::set_voltage(double voltage)
 {
-    bool is_on = this->is_on;
-    if (is_on)
-    {
-        this->turn_off();
-    }
-    this->setup(this->current_temp, voltage, this->current_freq);
-    if (is_on)
-    {
-        this->turn_on();
-    }
+    this->update(this->current_temp, voltage, this->current_freq);
 }
 
 void vp::PowerSource::set_temperature(double temp)
 {
-    bool is_on = this->is_on;
-    if (is_on)
-    {
-        this->turn_off();
-    }
-    this->setup(temp, this->current_volt, this->current_freq);
-    if (is_on)
-    {
-        this->turn_on();
-    }
+    this->update(temp, this->current_volt, this->current_freq);
 }
 
+void vp::PowerSource::update(double temp, double volt, double freq)
+{
+    // Settle background power at the old operating point. The inline
+    // turn_on/turn_off helpers can be compiled out in the launcher even
+    // when it loads power-instrumented models.
+    bool was_on = this->is_on;
+    if (was_on)
+    {
+        this->is_on = false;
+        this->check();
+    }
+    this->setup(temp, volt, freq);
+    if (was_on)
+    {
+        this->is_on = true;
+        this->check();
+    }
+}
 
 void vp::PowerSource::setup(double temp, double volt, double freq)
 {

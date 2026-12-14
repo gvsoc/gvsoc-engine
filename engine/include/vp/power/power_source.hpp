@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include <cmath>
+
 
 inline void vp::PowerSource::turn_on()
 {
@@ -97,13 +99,13 @@ inline void vp::PowerSource::dynamic_power_stop()
 
 
 
-inline void vp::PowerSource::account_energy_quantum()
+inline void vp::PowerSource::account_energy_quantum(double count)
 {
 #ifdef VP_TRACE_ACTIVE
-    // Only account energy is a quantum is defined
-    if (this->is_on && this->quantum != -1)
+    // Only account energy if a quantum is defined
+    if (this->is_on && this->quantum != -1 && count > 0 && std::isfinite(count))
     {
-        this->trace->inc_dynamic_energy(this->quantum);
+        this->trace->inc_dynamic_energy(this->quantum * count);
     }
 #endif
 }
