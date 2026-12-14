@@ -228,9 +228,9 @@ void vp::BlockPower::power_supply_set_all(vp::PowerSupplyState state)
     this->top.power_supply_set(state);
 }
 
-void vp::BlockPower::voltage_set_all(int voltage)
+void vp::BlockPower::voltage_set_all(double voltage)
 {
-    this->top.get_trace()->msg(vp::TraceLevel::DEBUG, "Setting voltage (voltage: %d)\n", voltage);
+    this->top.get_trace()->msg(vp::TraceLevel::DEBUG, "Setting voltage (voltage: %f)\n", voltage);
 
     for (PowerSource *power_source : this->sources)
     {
@@ -246,6 +246,8 @@ void vp::BlockPower::voltage_set_all(int voltage)
 void vp::BlockPower::temperature_set_all(double temp)
 {
     this->top.get_trace()->msg(vp::TraceLevel::DEBUG, "Setting temperature (temp: %f)\n", temp);
+
+    this->temperature = temp;
 
     for (PowerSource *power_source : this->sources)
     {

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gvsoc-3dice"
+version = "0.2.0"
+description = "Optional GVSoC thermal adapter for 3D-ICE 4.0"
+requires-python = ">=3.10"
+
+[project.entry-points."gvsoc.thermal"]
+"3dice" = "gvsoc_3dice:session"
+
+[project.scripts]
+gvsoc-3dice-hook = "gvsoc_3dice:main"
+
+[tool.setuptools]
+py-modules = ["gvsoc_3dice"]
