@@ -65,6 +65,8 @@ def gen_config(args, config, cosim_mode, require_systemc):
     gvsoc_config.set('events/use-external-dumper', bool(gui_any) and not cosim_mode)
     gvsoc_config.set('wunconnected-padfun', args.w_unconnected_padfun)
     gvsoc_config.set('memcheck', args.memcheck)
+    if args.power_hook_executable or args.thermal not in (None, 'off'):
+        args.power = True
     gvsoc_config.set('power', args.power)
     gvsoc_config.set('stats', args.stats)
 
@@ -706,9 +708,24 @@ class Runner():
         [args, otherArgs] = self.parser.parse_known_args()
 
         os.makedirs(args.work_dir, exist_ok=True)
+        if not norun and (args.thermal not in (None, 'off') or args.thermal_config is not None
+                or args.thermal_interval_ps is not None
+                or any(k.startswith('power_hook_') and v is not None for k, v in vars(args).items())):
+            from gvsoc.thermal import thermal_session
+            from subprocess import SubprocessError
+            if args.emulation or self.rtl_runner is not None or args.gui or args.gvcontrol:
+                raise RuntimeError('External thermal simulation requires a standalone GVSoC run')
+            if (args.power_hook_executable or args.thermal not in (None, 'off')) and \
+                    not self.full_config.get('target/gvsoc').get_bool('power'):
+                raise RuntimeError('External thermal simulation requires power modeling')
+            try:
+                with thermal_session(args, self.target) as session:
+                    return self._run(args, norun, session)
+            except (OSError, ValueError, SubprocessError) as error:
+                raise RuntimeError(f'Thermal simulation in {args.work_dir}: {error}') from error
+        return self._run(args, norun)
 
-        if args is None:
-            args = args
+    def _run(self, args, norun, thermal=None):
         gvsoc_config = self.full_config.get('target/gvsoc')
 
         # Strip tree-managed data from JSON when platform_tree .so handles them
@@ -814,6 +831,9 @@ class Runner():
 
                     command += [launcher, '--config=' + self.gvsoc_config_path,
                         '--runtime-config=' + runtime_config_path]
+
+            if thermal is not None:
+                return thermal.run(command)
 
             os.chdir(args.work_dir)
 
@@ -1111,6 +1131,21 @@ class Target(gvrun.target.Target):
 
             parser.add_argument("--power", dest="power",
                             action="store_true", default=False, help="Enable power modeling")
+
+            parser.add_argument("--thermal", metavar="PLUGIN",
+                help="Select an installed thermal plugin (default: off)")
+            parser.add_argument("--thermal-config", help="Configuration for the thermal plugin")
+            parser.add_argument("--thermal-interval-ps", type=int,
+                help="Thermal sampling period in ps (default: 100000000)")
+            hook = parser.add_argument_group("Direct power hook (external lifecycle)")
+            hook.add_argument("--power-hook-executable", help="Executable implementing gvsoc-power-hook v1")
+            hook.add_argument("--power-hook-config", help="Opaque hook configuration file")
+            hook.add_argument("--power-hook-interval-ps", type=int)
+            hook.add_argument("--power-hook-request-file")
+            hook.add_argument("--power-hook-response-file")
+            hook.add_argument("--power-hook-trace-file")
+            hook.add_argument("--power-hook-timeout", type=float,
+                help="Host timeout per exchange in seconds (default: 180)")
 
             parser.add_argument("--stats", dest="stats",
                             action="store_true", default=False, help="Enable statistics collection")

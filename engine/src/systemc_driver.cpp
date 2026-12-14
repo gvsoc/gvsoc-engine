@@ -140,7 +140,9 @@ int systemc_launcher(const char *config_path)
     // drive the SystemC kernel directly.
     systemc_run(&gv::Controller::get(), (gv::ControllerClient *)gvsoc);
     gvsoc->quit(0);
-    return gvsoc->join();
+    int status = gvsoc->join();
+    gvsoc->close();
+    return status;
 }
 
 void systemc_gui_start()
