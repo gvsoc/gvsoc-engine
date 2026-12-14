@@ -27,6 +27,16 @@ and the external solver share the same sampling event. A selected solver
 supplies the complete list of sync points and replaces RC feedback for
 that run. GUI, control-script, emulation and RTL runs are unsupported.
 
+Optional 3D-ICE package
+-----------------------
+
+The engine source tree contains a separately installed example in
+``plugins/3dice``. Its README describes how to build the standalone driver
+against EPFL 3D-ICE 4.0 and run a two-memory test. Set ``--thermal=3dice``
+and supply a stack and domain mapping through ``--thermal-config``.
+A target can also generate these inputs from its configured hardware.
+The adapter and solver are optional for both the engine and the models.
+
 Target support
 --------------
 

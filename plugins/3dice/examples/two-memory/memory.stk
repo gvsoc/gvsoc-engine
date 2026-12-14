@@ -1,0 +1,24 @@
+material SILICON :
+    thermal conductivity 1.3e-4 ;
+    volumetric heat capacity 1.63e-12 ;
+
+top heat sink :
+    heat transfer coefficient 1.0e-7 ;
+    temperature 298.15 ;
+
+dimensions :
+    chip length 400, width 200 ;
+    cell length 50, width 50 ;
+    non-uniform false ;
+
+die MEMORY :
+    layer 40 SILICON ;
+    source 10 SILICON ;
+
+stack :
+    die LOGIC MEMORY floorplan "memory.flp" ;
+
+solver :
+    transient step 1e-7, slot 1e-6 ;
+    initial temperature 298.15 ;
+    numofcores 1 ;
