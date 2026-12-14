@@ -1,0 +1,7 @@
+{
+  "stack": "memory.stk",
+  "regions": {
+    "LOGIC.idle": {"path": "/mem1"},
+    "LOGIC.active": {"path": "/mem0"}
+  }
+}

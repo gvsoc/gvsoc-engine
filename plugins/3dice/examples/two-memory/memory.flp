@@ -1,0 +1,7 @@
+active :
+    position 0, 0 ;
+    dimension 200, 200 ;
+
+idle :
+    position 200, 0 ;
+    dimension 200, 200 ;
